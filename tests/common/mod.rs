@@ -4,10 +4,10 @@
 
 use std::sync::Arc;
 
+use dynamic_rule_agreement::OsRng;
 use dynamic_rule_agreement::{
     Initiator, Responder, RuleRegistry, SelectionPolicy, Session, PROTOCOL_VERSION,
 };
-use rand_core::OsRng;
 
 /// A matched pair of peers with pinned long-term keys.
 pub struct PeerPair {

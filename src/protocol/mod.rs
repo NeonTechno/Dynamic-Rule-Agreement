@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier as _, VerifyingKey};
-use rand_core::RngCore;
+use rand_core::Rng;
 
 use crate::error::DraError;
 use crate::protocol::transcript::{
@@ -138,7 +138,7 @@ impl Initiator {
         peer_key: VerifyingKey,
         registry: Arc<RuleRegistry>,
         policy: SelectionPolicy,
-        rng: &mut impl RngCore,
+        rng: &mut impl Rng,
     ) -> Result<(Self, ClientHello), DraError> {
         let mut nonce = [0_u8; 32];
         rng.fill_bytes(&mut nonce);
@@ -385,7 +385,7 @@ impl Responder {
         peer_key: VerifyingKey,
         registry: Arc<RuleRegistry>,
         policy: SelectionPolicy,
-        rng: &mut impl RngCore,
+        rng: &mut impl Rng,
     ) -> Self {
         let mut server_nonce = [0_u8; 32];
         rng.fill_bytes(&mut server_nonce);
@@ -426,7 +426,7 @@ impl Responder {
         &mut self,
         message: &HandshakeMessage,
         now_unix: u64,
-        rng: &mut impl RngCore,
+        rng: &mut impl Rng,
     ) -> Result<Option<HandshakeMessage>, DraError> {
         if self.state.is_terminal() {
             return Err(fail(&mut self.state, DraError::InvalidStateTransition));
@@ -446,7 +446,7 @@ impl Responder {
     pub fn issue_challenge(
         &mut self,
         now_unix: u64,
-        rng: &mut impl RngCore,
+        rng: &mut impl Rng,
     ) -> Result<Challenge, DraError> {
         if self.state != SessionState::HelloReceived {
             return Err(fail(&mut self.state, DraError::InvalidStateTransition));
@@ -467,7 +467,7 @@ impl Responder {
     fn build_challenge(
         &mut self,
         now_unix: u64,
-        rng: &mut impl RngCore,
+        rng: &mut impl Rng,
     ) -> Result<Challenge, DraError> {
         let agreement = self
             .agreement
@@ -503,7 +503,7 @@ impl Responder {
     fn handle_client_hello(
         &mut self,
         hello: &ClientHello,
-        rng: &mut impl RngCore,
+        rng: &mut impl Rng,
     ) -> Result<Option<HandshakeMessage>, DraError> {
         let result = negotiate(&self.registry, &self.policy, &hello.capabilities, rng);
         let agreement = match result {
@@ -594,7 +594,7 @@ impl Responder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand_core::OsRng;
+    use crate::OsRng;
 
     fn run_handshake() -> (Session, Session) {
         let client = SigningKey::generate(&mut OsRng);

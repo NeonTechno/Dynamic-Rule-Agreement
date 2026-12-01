@@ -10,7 +10,7 @@ in every capability exchange and challenge is `3`.
 |------------------------|------------------------------------------------|
 | signatures             | Ed25519 (ed25519-dalek, `verify_strict` ready)  |
 | transcript/commitment  | SHA-256 with domain separation                  |
-| randomness             | OS CSPRNG via `rand_core::OsRng`                |
+| randomness             | OS CSPRNG via the crate OsRng adapter            |
 | field                  | F_p, p = 2⁶¹ − 1 (61-bit Mersenne prime)        |
 
 There is no algorithm agility beyond what negotiation advertises; unknown

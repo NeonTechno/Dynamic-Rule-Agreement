@@ -2,11 +2,11 @@
 
 use std::sync::Arc;
 
+use dynamic_rule_agreement::OsRng;
 use dynamic_rule_agreement::{
     protocol::HandshakeMessage, unix_time_now, Initiator, Responder, RuleRegistry, SelectionPolicy,
     PROTOCOL_VERSION,
 };
-use rand_core::OsRng;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client_key = ed25519_dalek::SigningKey::generate(&mut OsRng);

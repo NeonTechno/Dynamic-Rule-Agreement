@@ -6,10 +6,10 @@ mod common;
 use common::PeerPair;
 use dynamic_rule_agreement::protocol::messages::HandshakeMessage;
 use dynamic_rule_agreement::protocol::state::SessionState;
+use dynamic_rule_agreement::OsRng;
 use dynamic_rule_agreement::{
     challenge_commitment, DraError, Initiator, Responder, SelectionPolicy, PROTOCOL_VERSION,
 };
-use rand_core::OsRng;
 
 fn negotiated_pair(
     pair: &PeerPair,

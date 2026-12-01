@@ -6,10 +6,10 @@ use dynamic_rule_agreement::rules::families::{
     ComplexFamily, HashChallengeFamily, RuleMode, RULE_AFFINE, RULE_COMPLEX, RULE_HASH_CHALLENGE,
     RULE_POLYNOMIAL, RULE_RECURRENCE, RULE_SCALED_OFFSET,
 };
+use dynamic_rule_agreement::OsRng;
 use dynamic_rule_agreement::{
     DraError, RuleFamily, RuleParams, RuleRegistry, SelectionPolicy, Target, MODULUS,
 };
-use rand_core::OsRng;
 
 const ALL_RULES: [u16; 6] = [
     RULE_AFFINE,

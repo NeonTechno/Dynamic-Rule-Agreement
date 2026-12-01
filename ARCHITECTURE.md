@@ -59,7 +59,7 @@ Challenge modes:
   the output and both sides compare.
 
 Families must be deterministic: verification recomputes them exactly. Only
- randomness from `rand_core::OsRng` touches generation, never evaluation.
+ randomness from `dra::OsRng` (crate-provided OS CSPRNG adapter) touches generation, never evaluation.
 
 ### Parameters (`rules/parameters.rs`)
 

@@ -5,8 +5,8 @@ mod common;
 
 use common::PeerPair;
 use dynamic_rule_agreement::protocol::{HandshakeMessage, Initiator};
+use dynamic_rule_agreement::OsRng;
 use dynamic_rule_agreement::PROTOCOL_VERSION;
-use rand_core::OsRng;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

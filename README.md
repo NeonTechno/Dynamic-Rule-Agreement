@@ -68,26 +68,26 @@ use dynamic_rule_agreement::protocol::{HandshakeMessage, Initiator, Responder};
 
 let registry = Arc::new(RuleRegistry::standard());
 let policy = SelectionPolicy::permissive(&[PROTOCOL_VERSION]);
-let client = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
-let server = ed25519_dalek::SigningKey::generate(&mut rand_core::OsRng);
+let client = ed25519_dalek::SigningKey::generate(&mut OsRng);
+let server = ed25519_dalek::SigningKey::generate(&mut OsRng);
 
 let (mut initiator, client_hello) = Initiator::new(
-    client, server.verifying_key(), registry.clone(), policy.clone(), &mut rand_core::OsRng,
+    client, server.verifying_key(), registry.clone(), policy.clone(), &mut OsRng,
 )?;
 let mut responder = Responder::new(
-    server, client.verifying_key(), registry, policy, &mut rand_core::OsRng,
+    server, client.verifying_key(), registry, policy, &mut OsRng,
 );
 // phase 1+2: capabilities, negotiation
 let server_hello = responder
-    .receive(&HandshakeMessage::ClientHello(client_hello), now, &mut rand_core::OsRng)?
+    .receive(&HandshakeMessage::ClientHello(client_hello), now, &mut OsRng)?
     .unwrap();
 initiator.receive(&server_hello, now)?;
 // phase 3: challenge
-let challenge = responder.issue_challenge(now, &mut rand_core::OsRng)?;
+let challenge = responder.issue_challenge(now, &mut OsRng)?;
 // phase 4: response (evaluate or invert the negotiated rule, sign transcript)
 let response = initiator.receive(&HandshakeMessage::Challenge(challenge), now)?.unwrap();
 // phase 5: finish — mutual Ed25519 authentication, session established
-let finish = responder.receive(&response, now, &mut rand_core::OsRng)?.unwrap();
+let finish = responder.receive(&response, now, &mut OsRng)?.unwrap();
 initiator.receive(&finish, now)?;
 ```
 

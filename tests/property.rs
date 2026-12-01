@@ -14,21 +14,15 @@ prop_compose! {
     fn field_element()(v in 0_u64..MODULUS) -> u64 { v }
 }
 
-/// Deterministic xorshift RNG implementing `rand_core::RngCore`.
+/// Deterministic xorshift RNG implementing `rand_core::TryRng`.
 struct DeterministicRng(u64);
 
 impl DeterministicRng {
     fn new(seed: u64) -> Self {
         Self(seed.max(1))
     }
-}
 
-impl rand_core::RngCore for DeterministicRng {
-    fn next_u32(&mut self) -> u32 {
-        (self.next_u64() >> 32) as u32
-    }
-
-    fn next_u64(&mut self) -> u64 {
+    fn next_raw(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 7;
@@ -36,16 +30,24 @@ impl rand_core::RngCore for DeterministicRng {
         self.0 = x;
         x
     }
+}
 
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        for chunk in dest.chunks_mut(8) {
-            let value = self.next_u64().to_be_bytes();
-            chunk.copy_from_slice(&value[..chunk.len()]);
-        }
+impl rand_core::TryRng for DeterministicRng {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok((self.next_raw() >> 32) as u32)
     }
 
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(self.next_raw())
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
+        for chunk in dest.chunks_mut(8) {
+            let value = self.next_raw().to_be_bytes();
+            chunk.copy_from_slice(&value[..chunk.len()]);
+        }
         Ok(())
     }
 }

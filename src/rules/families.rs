@@ -5,7 +5,7 @@
 //! over the handshake transcript. See MATHEMATICAL_FOUNDATIONS.md for the
 //! definition, complexity, and limitations of each family.
 
-use rand_core::RngCore;
+use rand_core::Rng;
 use sha2::{Digest, Sha256};
 
 use crate::error::DraError;
@@ -76,7 +76,7 @@ pub trait RuleFamily: Send + Sync {
     fn generate_challenge(
         &self,
         params: &RuleParams,
-        rng: &mut dyn RngCore,
+        rng: &mut dyn Rng,
     ) -> Result<(Option<u64>, Target), DraError> {
         params.validate()?;
         let x = sample_field(rng);

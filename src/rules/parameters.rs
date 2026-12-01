@@ -6,7 +6,7 @@
 //! family-specific semantic constraints (nonzero multipliers, degree limits)
 //! are enforced by `validate_params` in `families.rs`.
 
-use rand_core::RngCore;
+use rand_core::Rng;
 
 use crate::error::DraError;
 use crate::rules::encoding::{decode_list_len, Decoder};
@@ -177,7 +177,7 @@ impl RuleParams {
     }
 
     /// Sample fresh parameters from a cryptographically secure RNG.
-    pub fn generate(rule_id: u16, rng: &mut impl RngCore) -> Result<Self, DraError> {
+    pub fn generate(rule_id: u16, rng: &mut impl Rng) -> Result<Self, DraError> {
         match rule_id {
             crate::rules::families::RULE_AFFINE => Ok(RuleParams::Affine {
                 a: sample_nonzero_field(rng),
@@ -281,7 +281,7 @@ impl Target {
 ///
 /// The rejection zone removes the 7-value bias that plain `next_u64() % p`
 /// would introduce because 2^64 is not a multiple of the Mersenne prime.
-pub fn sample_field(rng: &mut dyn RngCore) -> u64 {
+pub fn sample_field(rng: &mut dyn Rng) -> u64 {
     let limit = u64::MAX - (u64::MAX % MODULUS);
     loop {
         let value = rng.next_u64();
@@ -291,7 +291,7 @@ pub fn sample_field(rng: &mut dyn RngCore) -> u64 {
     }
 }
 
-pub fn sample_nonzero_field(rng: &mut dyn RngCore) -> u64 {
+pub fn sample_nonzero_field(rng: &mut dyn Rng) -> u64 {
     loop {
         let value = sample_field(rng);
         if value != 0 {

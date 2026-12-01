@@ -9,7 +9,7 @@
 //! and a peer selecting a rule it did not advertise is rejected as a
 //! substitution attempt by the protocol layer.
 
-use rand_core::RngCore;
+use rand_core::Rng;
 use std::collections::BTreeSet;
 
 use crate::error::DraError;
@@ -87,7 +87,7 @@ pub fn negotiate(
     registry: &RuleRegistry,
     policy: &SelectionPolicy,
     peer: &PeerCapabilities,
-    rng: &mut impl RngCore,
+    rng: &mut impl Rng,
 ) -> Result<Agreement, DraError> {
     let protocol_version = pick_protocol_version(policy, peer)?;
     let sig_algorithm = pick_sig_algorithm(policy, peer)?;
@@ -129,7 +129,7 @@ fn pick_rule(
     registry: &RuleRegistry,
     policy: &SelectionPolicy,
     peer: &PeerCapabilities,
-    rng: &mut impl RngCore,
+    rng: &mut impl Rng,
 ) -> Result<RuleCapability, DraError> {
     let mut candidates: Vec<RuleCapability> = peer
         .rules
@@ -151,7 +151,7 @@ fn pick_rule(
 }
 
 /// Uniform index selection via rejection sampling over the CSPRNG output.
-pub fn random_index(rng: &mut impl RngCore, len: usize) -> usize {
+pub fn random_index(rng: &mut impl Rng, len: usize) -> usize {
     debug_assert!(len > 0);
     let n = len as u64;
     let limit = u64::MAX - (u64::MAX % n);

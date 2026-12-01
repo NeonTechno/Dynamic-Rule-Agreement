@@ -14,6 +14,7 @@
 
 pub mod error;
 pub mod protocol;
+pub mod rng;
 pub mod rules;
 
 pub use error::DraError;
@@ -21,6 +22,7 @@ pub use protocol::{
     challenge_commitment, unix_time_now, Initiator, Responder, Session, SessionState,
     PROTOCOL_VERSION,
 };
+pub use rng::OsRng;
 pub use rules::{
     negotiate, Agreement, PeerCapabilities, RuleCapability, RuleDescriptor, RuleFamily, RuleMode,
     RuleParams, RuleRegistry, SelectionPolicy, SigAlgorithm, Target, MODULUS,
