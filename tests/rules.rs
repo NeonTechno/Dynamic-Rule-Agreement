@@ -110,12 +110,9 @@ fn polynomial_evaluation_matches_horner_reference() {
     let coeffs = vec![1, 2, 3, 4, 5];
     let params = RuleParams::Polynomial { coeffs };
     let x = 123_456;
-    let expected: u64 = [1_u64, 2, 3, 4, 5]
-        .iter()
-        .rev()
-        .fold(0_u64, |acc, c| {
-            (((acc as u128 * x as u128) % MODULUS as u128 + *c as u128) % MODULUS as u128) as u64
-        });
+    let expected: u64 = [1_u64, 2, 3, 4, 5].iter().rev().fold(0_u64, |acc, c| {
+        (((acc as u128 * x as u128) % MODULUS as u128 + *c as u128) % MODULUS as u128) as u64
+    });
     let registry = RuleRegistry::standard();
     let family = registry.family(RULE_POLYNOMIAL).unwrap();
     assert_eq!(family.evaluate(&params, x), Ok(Target::Scalar(expected)));
