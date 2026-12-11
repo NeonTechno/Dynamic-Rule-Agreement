@@ -1,16 +1,22 @@
 [package]
 name = "dynamic-rule-agreement"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Research prototype for dynamically negotiated, authenticated mathematical rule agreement"
 readme = "README.md"
+
+[features]
+default = ["sqlite"]
+# Durable, multi-instance replay protection via an embedded SQLite store.
+sqlite = ["dep:rusqlite"]
 
 [dependencies]
 ed25519-dalek = { version = "3", features = ["rand_core"] }
 getrandom = "0.4"
 hex = "0.4"
 rand_core = "0.10"
+rusqlite = { version = "0.44", features = ["bundled"], optional = true }
 sha2 = "0.10"
 thiserror = "2"
 

@@ -167,14 +167,29 @@ only after complete verification.
 ## 4. Replay protection
 
 - Each challenge carries a 32-byte CSPRNG nonce.
-- The responder holds a process-local set of consumed nonces; a nonce is
-  consumed only after full response verification.
+- Consumed nonces are recorded in a pluggable `ReplayStore`. A nonce is
+  consumed only after full response verification: an early non-binding
+  `check` may reject obvious duplicates cheaply, but the atomic `claim` —
+  which decides admission — runs only after the commitment, rule, and
+  signature checks succeed. Forged responses can therefore never poison the
+  store.
 - Transcript signatures additionally bind both hello nonces, so a recorded
   handshake cannot be replayed against a fresh session on the same peer.
 
-**Limitation (documented, not fixed in v3):** the replay cache is in-memory
-and process-local. Across verifier restarts or multiple verifier instances,
-durable, atomic nonce storage (or sequence-number tickets) is required.
+**v3 limitation, addressed in v3.1:** v3's replay cache was in-memory and
+process-local. v3.1 introduces the `ReplayStore` trait with two backends:
+
+- `MemoryReplayStore` (default): identical behavior to v3, suitable for a
+  single process.
+- `SqliteReplayStore` (feature `sqlite`): durable, atomic claims over a
+  shared database file (WAL, `synchronous=FULL`, 5 s busy timeout). Claims
+  are atomic across threads *and* processes, survive restarts, and are
+  shared by every verifier instance pointing at the same file. Expired
+  entries are forgettable (`purge_expired`); live ones are not. All backend
+  failures fail closed (`ReplayStoreUnavailable`).
+
+Multi-instance deployments must configure a durable backend or replay
+protection does not survive restarts.
 
 ## 5. Transport framing (recommendation, not enforced)
 
@@ -192,4 +207,35 @@ without changes to the verification engine.
 All failures surface as `DraError` (see `src/error.rs`). Version, algorithm,
 rule, and policy mismatches map to `Incompatible`; time-window failures to
 `Expired`; everything else to `Rejected`. Nothing is retried or downgraded
-silently.
+silently. v3.1 adds `ReplayStoreUnavailable` (fail-closed storage),
+`KeyNotValid`, `KeyRevoked` (key lifecycle), and `RateLimited` (DoS budgets);
+all three new classes map to `Rejected`.
+
+## 7. v3.1 hardening extensions (wire-format compatible)
+
+The v3.1 hardening milestone deliberately leaves the wire format and
+`PROTOCOL_VERSION = 3` untouched. All extensions are peer-local policy and
+state, so v3.1 peers interoperate with unmodified v3 peers:
+
+- **Replay stores** (above) are verifier-side infrastructure; the wire does
+  not change.
+- **Key lifecycle** (`src/keys.rs`): a `KeyRing` associates each peer key
+  with a validity window `[not_before, not_after]` and a revocation instant.
+  Windows and revocation are evaluated against the handshake's own
+  authenticated time before any negotiation or rule work. Key identifiers
+  are operational metadata, not wire fields. Rotation and revocation can be
+  published as signed `KeyTransition` records
+  (`DRA/v3/key-transition` domain); receiving peers verify the signature
+  with the issuer key they already trust and apply the transition locally.
+  A single-key ring reproduces v3 pinned-key behavior exactly.
+- **Per-peer budgets** (`src/limits.rs`): the limiter keys on the peer's
+  Ed25519 public key (unforgeable, already available) and enforces
+  fixed-window handshake and challenge budgets plus a tracked-peer memory
+  cap. Checks run before negotiation (handshakes) and before challenge
+  construction (challenges). Transport adapters may add per-IP admission on
+  top; the protocol core does not require it.
+
+Anything that would change the wire — a ZK `Prove` mode, new signature
+algorithms, key identifiers on the wire — requires an explicit protocol
+version or policy decision and is documented as proposed only (see
+ZERO_KNOWLEDGE.md).

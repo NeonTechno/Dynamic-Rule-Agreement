@@ -43,13 +43,13 @@ trust model).
 | Signature substitution        | transcript-bound Ed25519; wrong keys verify to `InvalidSignature`          | covered |
 | Replay within a process       | nonce consumed after full verification                                      | covered |
 | Replay across sessions        | hello nonces + identity keys inside transcript; fresh session ⇒ different transcript ⇒ signature failure | covered |
-| Replay across restarts/instances | **not covered in v3** — requires durable atomic nonce storage             | open   |
+| Replay across restarts/instances | durable atomic `ReplayStore` (`SqliteReplayStore`); **open when the default in-memory store is used** | covered (opt-in) |
 | Impostor responder            | responder's key inside transcript; impostor cannot verify response          | covered |
 | Reflection attacks            | distinct labels (`DRA/v3/response` vs `DRA/v3/finish`) and per-role transcript absorb order | covered |
 | Malformed input DoS           | strict bounds (64 KiB frames, list limits, blob limits); decode never panics (fuzz-enforced) | covered |
-| Resource-exhaustion DoS       | **not covered in v3** — no rate limiting or work proving                    | open   |
+| Handshake/challenge flooding  | per-peer fixed-window budgets on handshakes and challenges, enforced before negotiation and challenge construction (`RateLimited`) | covered (protocol level; transport-level per-IP admission remains with the adapter) |
+| Key compromise / stale keys   | local validity windows + revocation via `KeyRing`; signed `KeyTransition` records; **no PKI, no forward secrecy** | partial |
 | Clock manipulation            | bounded skew; expiry enforced at both peers                                 | partial |
-| Key compromise                | out of scope; no forward secrecy in v3                                      | open   |
 
 ## Residual risks and honest caveats
 
@@ -57,9 +57,19 @@ trust model).
   contributes no security. It is an authenticated consistency check.
 - **No confidentiality.** Handshake fields are public; there are no session
   keys. DRA must be composed with a channel-security protocol for privacy.
-- **Pinned keys** mean the trust model is deployment-managed; there is no
-  revocation.
-- The replay cache grows monotonically in a long-lived responder.
+- **Pinned keys** mean the trust model is deployment-managed. v3.1 adds
+  local validity windows, revocation, and signed transition records, but the
+  distribution channel for those records is the deployment's responsibility;
+  there is still no PKI and no forward secrecy.
+- **Durable replay protection is opt-in.** With the default in-memory store,
+  restarts and multiple verifier instances still lose replay state — the
+  same gap v3 had. Deployments running more than one verifier MUST share a
+  durable `ReplayStore`.
+- **Protocol-level budgets do not stop connection floods.** An adversary
+  that never sends a valid ClientHello is the transport adapter's problem.
+- **SQLite contention** under very many verifier instances serializes nonce
+  claims (single-writer); latency, not correctness. Sharded or network
+  stores are future work.
 - Timing side channels in rule evaluation are unexamined (and irrelevant to
   security because the relation is public).
 

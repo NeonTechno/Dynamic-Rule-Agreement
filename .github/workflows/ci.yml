@@ -31,6 +31,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --test fuzz_smoke --release
 
+  libfuzzer:
+    name: Continuous fuzzing (libFuzzer)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            fuzz
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzz decoders and state machine (bounded)
+        run: |
+          for target in parse_handshake_message parse_rule_params roundtrip_messages state_machine; do
+            cargo fuzz run "$target" -- -max_total_time=60 -rss_limit_mb=4096
+          done
+
   audit:
     name: Dependency audit
     runs-on: ubuntu-latest
