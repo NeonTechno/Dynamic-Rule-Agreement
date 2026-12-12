@@ -28,6 +28,26 @@ modular and versioned.
   cryptographic primitive. See [SECURITY.md](SECURITY.md) and
   [THREAT_MODEL.md](THREAT_MODEL.md).
 
+## Implemented (v3.1) vs. proposed
+
+**Implemented and tested in this release** — protocol hardening on top of v3,
+with the wire format and `PROTOCOL_VERSION` unchanged (v3 peers interoperate):
+
+- Pluggable replay protection: `ReplayStore` trait; in-memory default; an
+  atomic, durable SQLite backend (`feature = "sqlite"`) for restarts and
+  multi-instance verifiers; store failures fail closed.
+- Key lifecycle: `KeyRing` with validity windows, revocation, rotation, and
+  signed `KeyTransition` records (`DRA/v3/key-transition`).
+- Denial-of-service budgets: per-peer fixed-window handshake and challenge
+  limits enforced before negotiation and challenge construction.
+- Expanded fuzzing: a `state_machine` libFuzzer target, mutation sweeps over
+  all five message types, a state-machine invariant property test, and
+  bounded continuous libFuzzer runs in CI.
+
+**Proposed only — not implemented:** zero-knowledge rule families (design in
+[ZERO_KNOWLEDGE.md](ZERO_KNOWLEDGE.md)), post-quantum signatures, session
+keys. DRA provides **no zero knowledge and no post-quantum security today**.
+
 ## Architecture at a glance
 
 ```
@@ -93,6 +113,27 @@ initiator.receive(&finish, now)?;
 
 Runnable versions of this flow, including over TCP loopback, are in
 `tests/transport.rs`.
+
+### Optional hardening knobs
+
+All v3.1 hardening is opt-in and backward compatible:
+
+```rust
+use std::sync::Arc;
+use dynamic_rule_agreement::{ChallengeLimiter, KeyRing, PeerLimits, SqliteReplayStore};
+
+let store = Arc::new(SqliteReplayStore::open("replay.db")?);   // durable replay
+let limiter = Arc::new(ChallengeLimiter::new(PeerLimits::default_limits()));
+let ring = Arc::new(KeyRing::single(server_key.clone(), client_vk));
+
+let responder = pair.responder(policy)
+    .with_replay_store(store)      // atomic, multi-instance nonce claims
+    .with_limiter(limiter)         // per-peer handshake/challenge budgets
+    .with_key_ring(ring);          // validity windows + revocation
+```
+
+Without these builders, a `Responder` behaves exactly like v3 (in-memory
+replay set, pinned key, unlimited budgets).
 
 ## Rule families (v3 registry)
 

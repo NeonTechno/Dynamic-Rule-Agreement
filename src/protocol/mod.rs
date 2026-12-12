@@ -20,7 +20,6 @@ pub mod transcript;
 pub use messages::{Challenge, ClientHello, Finish, HandshakeMessage, Response, ServerHello};
 pub use state::SessionState;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -28,10 +27,13 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier as _, VerifyingKey};
 use rand_core::Rng;
 
 use crate::error::DraError;
+use crate::keys::KeyRing;
+use crate::limits::{ChallengeLimiter, LimitError};
 use crate::protocol::transcript::{
     Transcript, DOMAIN_HANDSHAKE, LABEL_CHALLENGE_COMMITMENT, LABEL_FINISH_SIGNATURE,
     LABEL_RESPONSE_SIGNATURE,
 };
+use crate::replay::{MemoryReplayStore, ReplayStore};
 use crate::rules::encoding::hash_domain;
 use crate::rules::families::RuleMode;
 use crate::rules::parameters::{RuleParams, Target, MODULUS};
@@ -64,6 +66,18 @@ fn fail(state: &mut SessionState, error: DraError) -> DraError {
 fn absorb_keys(transcript: &mut Transcript, initiator: &VerifyingKey, responder: &VerifyingKey) {
     transcript.absorb("initiator_key", &initiator.to_bytes());
     transcript.absorb("responder_key", &responder.to_bytes());
+}
+
+/// Unforgeable per-peer identifier: the peer's long-term public key.
+fn peer_identifier(key: &VerifyingKey) -> [u8; 32] {
+    key.to_bytes()
+}
+
+fn limit_error(error: LimitError) -> DraError {
+    match error {
+        LimitError::RateLimited => DraError::RateLimited,
+        LimitError::Unavailable => DraError::ReplayStoreUnavailable,
+    }
 }
 
 fn response_signature_message(snapshot: &[u8; 32], witness: u64) -> Vec<u8> {
@@ -126,6 +140,7 @@ pub struct Initiator {
     transcript: Transcript,
     client_hello: ClientHello,
     agreement: Option<crate::rules::selection::Agreement>,
+    key_ring: Option<Arc<KeyRing>>,
 }
 
 impl Initiator {
@@ -175,8 +190,15 @@ impl Initiator {
             policy,
             transcript,
             agreement: None,
+            key_ring: None,
         };
         Ok((initiator, client_hello))
+    }
+
+    /// Enforce peer key validity windows and revocation at handshake time.
+    pub fn with_key_ring(mut self, ring: Arc<KeyRing>) -> Self {
+        self.key_ring = Some(ring);
+        self
     }
 
     pub fn state(&self) -> SessionState {
@@ -208,7 +230,7 @@ impl Initiator {
         }
         match (self.state, message) {
             (SessionState::HelloSent, HandshakeMessage::ServerHello(hello)) => {
-                self.handle_server_hello(hello)
+                self.handle_server_hello(hello, now_unix)
             }
             (SessionState::Negotiated, HandshakeMessage::Challenge(challenge)) => {
                 self.handle_challenge(challenge, now_unix)
@@ -223,7 +245,14 @@ impl Initiator {
     fn handle_server_hello(
         &mut self,
         hello: &ServerHello,
+        now_unix: u64,
     ) -> Result<Option<HandshakeMessage>, DraError> {
+        // Peer key lifecycle check happens before agreement validation.
+        if let Some(ring) = &self.key_ring {
+            if let Err(error) = ring.valid_peer_key(&self.peer_key, now_unix) {
+                return Err(fail(&mut self.state, error));
+            }
+        }
         let result = self.validate_server_hello(hello);
         if let Err(error) = result {
             return Err(fail(&mut self.state, error));
@@ -361,10 +390,19 @@ impl Initiator {
 
 /// Drives the responder side of a DRA v3 handshake.
 ///
-/// Replay protection: consumed challenge nonces are held in a process-local
-/// set and are only consumed after full verification, so failed forgeries
-/// cannot poison the cache. This is not durable or multi-instance safe; see
-/// SECURITY.md.
+/// Replay protection: consumed challenge nonces are recorded in a pluggable
+/// [`ReplayStore`] (in-memory by default, SQLite for durable multi-instance
+/// deployments) and are only claimed after full verification, so failed
+/// forgeries cannot poison the cache.
+///
+/// Optional hardening, enabled through the builder methods and otherwise
+/// inert (v3 behavior):
+///
+/// * [`Responder::with_replay_store`] — durable replay backend.
+/// * [`Responder::with_key_ring`] — peer key validity windows and revocation,
+///   enforced against the handshake's own authenticated time.
+/// * [`Responder::with_limiter`] — per-peer handshake/challenge budgets,
+///   enforced before rule evaluation or signature verification.
 pub struct Responder {
     state: SessionState,
     signing_key: SigningKey,
@@ -376,7 +414,9 @@ pub struct Responder {
     agreement: Option<crate::rules::selection::Agreement>,
     challenge: Option<Challenge>,
     challenge_snapshot: Option<[u8; 32]>,
-    consumed_nonces: HashSet<[u8; 32]>,
+    replay_store: Arc<dyn ReplayStore>,
+    key_ring: Option<Arc<KeyRing>>,
+    limiter: Option<Arc<ChallengeLimiter>>,
 }
 
 impl Responder {
@@ -400,8 +440,28 @@ impl Responder {
             agreement: None,
             challenge: None,
             challenge_snapshot: None,
-            consumed_nonces: HashSet::new(),
+            replay_store: Arc::new(MemoryReplayStore::new()),
+            key_ring: None,
+            limiter: None,
         }
+    }
+
+    /// Use a specific (for example durable, shared) replay store.
+    pub fn with_replay_store(mut self, store: Arc<dyn ReplayStore>) -> Self {
+        self.replay_store = store;
+        self
+    }
+
+    /// Enforce peer key validity windows and revocation at handshake time.
+    pub fn with_key_ring(mut self, ring: Arc<KeyRing>) -> Self {
+        self.key_ring = Some(ring);
+        self
+    }
+
+    /// Enforce per-peer handshake and challenge budgets.
+    pub fn with_limiter(mut self, limiter: Arc<ChallengeLimiter>) -> Self {
+        self.limiter = Some(limiter);
+        self
     }
 
     pub fn state(&self) -> SessionState {
@@ -433,7 +493,7 @@ impl Responder {
         }
         match (self.state, message) {
             (SessionState::Initialized, HandshakeMessage::ClientHello(hello)) => {
-                self.handle_client_hello(hello, rng)
+                self.handle_client_hello(hello, now_unix, rng)
             }
             (SessionState::ChallengeSent, HandshakeMessage::Response(response)) => {
                 self.handle_response(response, now_unix)
@@ -450,6 +510,15 @@ impl Responder {
     ) -> Result<Challenge, DraError> {
         if self.state != SessionState::HelloReceived {
             return Err(fail(&mut self.state, DraError::InvalidStateTransition));
+        }
+        if let Some(limiter) = &self.limiter {
+            let peer_id = peer_identifier(&self.peer_key);
+            let result = limiter
+                .allow_challenge(&peer_id, now_unix)
+                .map_err(limit_error);
+            if let Err(error) = result {
+                return Err(fail(&mut self.state, error));
+            }
         }
         let result = self.build_challenge(now_unix, rng);
         match result {
@@ -503,8 +572,25 @@ impl Responder {
     fn handle_client_hello(
         &mut self,
         hello: &ClientHello,
+        now_unix: u64,
         rng: &mut impl Rng,
     ) -> Result<Option<HandshakeMessage>, DraError> {
+        // Cheap, policy-level gating happens before any negotiation, rule, or
+        // signature work: peer key lifecycle state and per-peer budgets.
+        if let Some(ring) = &self.key_ring {
+            if let Err(error) = ring.valid_peer_key(&self.peer_key, now_unix) {
+                return Err(fail(&mut self.state, error));
+            }
+        }
+        if let Some(limiter) = &self.limiter {
+            let peer_id = peer_identifier(&self.peer_key);
+            let result = limiter
+                .allow_handshake(&peer_id, now_unix)
+                .map_err(limit_error);
+            if let Err(error) = result {
+                return Err(fail(&mut self.state, error));
+            }
+        }
         let result = negotiate(&self.registry, &self.policy, &hello.capabilities, rng);
         let agreement = match result {
             Ok(agreement) => agreement,
@@ -559,7 +645,14 @@ impl Responder {
             challenge.expires_at_unix,
             CLOCK_SKEW_SECONDS,
         )?;
-        if self.consumed_nonces.contains(&challenge.nonce) {
+        // Fast-path duplicate rejection. This probe is non-binding: it must
+        // never consume the nonce, because a forged response that fails later
+        // verification must not poison the cache (v3 invariant, preserved).
+        let known = self
+            .replay_store
+            .check(&challenge.nonce, now_unix)
+            .map_err(|_| DraError::ReplayStoreUnavailable)?;
+        if known {
             return Err(DraError::Replay);
         }
         if challenge_commitment(challenge) != challenge.commitment {
@@ -584,7 +677,16 @@ impl Responder {
         if self.peer_key.verify(&message, &signature).is_err() {
             return Err(DraError::InvalidSignature);
         }
-        self.consumed_nonces.insert(challenge.nonce);
+        // Full verification succeeded: the nonce is consumed atomically and
+        // durably (per backend). Only one concurrent handshake holding this
+        // nonce can observe `Ok(true)`.
+        let claimed = self
+            .replay_store
+            .claim(&challenge.nonce, now_unix, challenge.expires_at_unix)
+            .map_err(|_| DraError::ReplayStoreUnavailable)?;
+        if !claimed {
+            return Err(DraError::Replay);
+        }
         self.transcript.absorb("response", &response.encode());
         self.state = SessionState::Verified;
         Ok(())

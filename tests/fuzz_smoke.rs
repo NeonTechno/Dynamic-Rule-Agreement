@@ -21,17 +21,95 @@ impl DeterministicRng {
     }
 }
 
-/// Build valid encoded messages for mutation.
+/// Deterministic seeding of protocol RNG parameters (infallible PRNG).
+impl rand_core::TryRng for DeterministicRng {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok((self.next_u64() >> 32) as u32)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        Ok(self.next_u64())
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        for chunk in dst.chunks_mut(8) {
+            let value = self.next_u64().to_be_bytes();
+            chunk.copy_from_slice(&value[..chunk.len()]);
+        }
+        Ok(())
+    }
+}
+
+/// Build valid encoded messages for mutation: one seed per handshake phase
+/// plus a rule parameter blob, so every decoder is exercised.
 fn seed_messages() -> Vec<Vec<u8>> {
-    use dynamic_rule_agreement::protocol::ServerHello;
-    use dynamic_rule_agreement::{RuleCapability, SigAlgorithm};
+    use dynamic_rule_agreement::protocol::{Challenge, ClientHello, Finish, Response, ServerHello};
+    use dynamic_rule_agreement::{RuleCapability, RuleMode, SigAlgorithm};
+
+    let mut seeds = Vec::new();
+
+    let client_hello = ClientHello {
+        capabilities: dynamic_rule_agreement::PeerCapabilities {
+            protocol_versions: vec![3],
+            rules: vec![
+                RuleCapability { id: 1, version: 1 },
+                RuleCapability { id: 2, version: 1 },
+            ],
+            sig_algorithms: vec![SigAlgorithm::Ed25519],
+        },
+        nonce: [11; 32],
+    };
+    seeds.push(HandshakeMessage::ClientHello(client_hello).encode());
+
     let server_hello = ServerHello {
         protocol_version: 3,
         rule: RuleCapability { id: 1, version: 1 },
         sig_algorithm: SigAlgorithm::Ed25519,
         nonce: [7; 32],
     };
-    vec![HandshakeMessage::ServerHello(server_hello).encode()]
+    seeds.push(HandshakeMessage::ServerHello(server_hello).encode());
+
+    let mut challenge = Challenge {
+        protocol_version: 3,
+        nonce: [13; 32],
+        issued_at_unix: 1_000,
+        expires_at_unix: 2_000,
+        rule: RuleCapability { id: 1, version: 1 },
+        mode: RuleMode::Solve,
+        public_input: None,
+        params: vec![1, 2, 3, 4],
+        target: vec![5, 6, 7, 8],
+        commitment: [0; 32],
+    };
+    challenge.commitment = dynamic_rule_agreement::challenge_commitment(&challenge);
+    seeds.push(HandshakeMessage::Challenge(challenge).encode());
+
+    seeds.push(
+        HandshakeMessage::Response(Response {
+            witness: 42,
+            signature: [17; 64],
+        })
+        .encode(),
+    );
+    seeds.push(
+        HandshakeMessage::Finish(Finish {
+            signature: [19; 64],
+        })
+        .encode(),
+    );
+
+    // A valid rule parameter blob, mutated by the parameter-decoder sweep.
+    seeds.push(
+        dynamic_rule_agreement::RuleParams::Affine {
+            a: 12_345,
+            b: 67_890,
+        }
+        .encode(),
+    );
+
+    seeds
 }
 
 #[test]
@@ -89,4 +167,50 @@ fn oversized_frames_are_rejected_without_allocation_panics() {
         HandshakeMessage::decode(&big),
         Err(dynamic_rule_agreement::DraError::MessageTooLarge)
     ));
+}
+
+#[test]
+fn mutated_messages_never_panic_the_responder_state_machine() {
+    use dynamic_rule_agreement::protocol::Responder;
+    use dynamic_rule_agreement::{RuleRegistry, SelectionPolicy, PROTOCOL_VERSION};
+
+    let seeds = seed_messages();
+    let mut rng = DeterministicRng(0x0057_A7E5_EED5_EED5_u64);
+    let registry = std::sync::Arc::new(RuleRegistry::standard());
+    let policy = SelectionPolicy::permissive(&[PROTOCOL_VERSION]);
+    let mut responder = Responder::new(
+        ed25519_dalek::SigningKey::from_bytes(&[9_u8; 32]),
+        ed25519_dalek::SigningKey::from_bytes(&[7_u8; 32]).verifying_key(),
+        registry,
+        policy,
+        &mut rng,
+    );
+    let now: u64 = 1_000_000;
+
+    for seed in &seeds {
+        for _ in 0..500 {
+            let mut candidate = seed.clone();
+            let mutations = 1 + (rng.next_u64() as usize % 12);
+            for _ in 0..mutations {
+                if candidate.is_empty() {
+                    break;
+                }
+                let index = (rng.next_u64() as usize) % candidate.len();
+                match rng.next_u64() % 3 {
+                    0 => candidate[index] ^= 0xFF,
+                    1 => candidate[index] = (rng.next_u64() >> 32) as u8,
+                    _ => {
+                        candidate.truncate(index.max(1));
+                    }
+                }
+                if candidate.len() > 64 * 1024 {
+                    candidate.truncate(64 * 1024);
+                }
+            }
+            if let Ok(message) = HandshakeMessage::decode(&candidate) {
+                // Typed errors are fine; panics are failures.
+                let _ = responder.receive(&message, now, &mut rng);
+            }
+        }
+    }
 }

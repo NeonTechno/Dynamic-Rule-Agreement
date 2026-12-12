@@ -15,6 +15,11 @@ DRA is strictly layered. Each layer depends only on the layer below and on
 │   messages.rs          canonical wire frames (encode/decode)    │
 │   state.rs             explicit SessionState transitions        │
 │   transcript.rs        domain-separated running transcript hash │
+│ src/replay/            durable replay protection (v3.1)         │
+│   mod.rs               ReplayStore trait + MemoryReplayStore    │
+│   sqlite.rs            atomic durable store (feature "sqlite")  │
+│ src/keys.rs            key lifecycle: windows/rotation/revoke   │
+│ src/limits.rs          per-peer DoS budgets                     │
 ├─────────────────────────────────────────────────────────────────┤
 │ src/rules/             dynamic rule engine                      │
 │   registry.rs          versioned family registry                │
@@ -31,6 +36,37 @@ DRA is strictly layered. Each layer depends only on the layer below and on
 The protocol core never touches sockets. `tests/transport.rs` proves the same
 handshake driver runs unchanged over Tokio in-memory duplex and TCP loopback;
 any transport that can carry length-framed bytes can carry DRA.
+
+## Hardening modules (v3.1)
+
+Three peer-side modules harden v3 without touching the wire format or the
+handshake architecture; each is opt-in via builder methods on `Responder`/
+`Initiator`, and each degrades to exactly the v3 behavior when absent:
+
+- **`replay/` — pluggable replay protection.** The `ReplayStore` trait has two
+  atomic operations: an advisory `check` (cheap duplicate probe, never
+  consumes) and a binding `claim` (runs only after full verification). The
+  default `MemoryReplayStore` formalizes v3's in-process set; the optional
+  `SqliteReplayStore` makes claims durable and atomic across threads,
+  processes, and verifier instances sharing one database file. Backends fail
+  closed: a storage outage rejects the handshake (`ReplayStoreUnavailable`)
+  rather than skipping the check.
+- **`keys.rs` — key lifecycle.** `KeyRing` holds the local signing key plus
+  peer `KeyRecord`s with validity windows and revocation instants. Validation
+  runs against the handshake's authenticated `now_unix` before any expensive
+  work, and signed `KeyTransition` records (rotation/revocation, domain
+  `DRA/v3/key-transition`) let deployments distribute lifecycle changes as
+  authenticated artifacts. Single-key rings reproduce v3 pinning.
+- **`limits.rs` — DoS budgets.** `ChallengeLimiter` is a fixed-window,
+  thread-safe per-peer counter keyed by the peer's Ed25519 key (unforgeable),
+  with handshake and challenge budgets and a tracked-peer memory cap
+  (least-recently-active eviction). Checks execute before negotiation and
+  before challenge construction, so budget exhaustion costs the responder
+  almost nothing.
+
+Backward-compatibility decisions are explicit: wire format unchanged,
+`PROTOCOL_VERSION` unchanged, default behavior identical to v3, and every
+extension is additive state the operator chooses to enable.
 
 ## The rule engine
 

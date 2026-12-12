@@ -1,21 +1,37 @@
 # Roadmap
 
 Prioritized, staged plan. Each stage keeps `main` shippable and the test
-suite green.
+suite green. Implemented items are marked; everything else is proposed.
 
-## Stage 1 — harden the v3 core (next)
+## Stage 1 — harden the v3 core — DELIVERED in v3.1
 
-1. **Durable replay protection.** Replace the process-local nonce `HashSet`
-   with a pluggable store trait; provide a SQLite/file-backed atomic
-   implementation with expiry. Required before any multi-instance deployment.
-2. **Key lifecycle.** Key rotation messages bound into the transcript;
-   expiration metadata for long-term keys; document key-compromise handling.
-3. **Rate limiting and DoS budgets.** Per-peer challenge issuance quotas,
-   proof-of-work-free cheap checks first (connection caps, per-IP tokens).
-4. **Continuous fuzzing.** Run the `fuzz/` libFuzzer targets in CI (nightly
-   job, fixed corpus + onboarding seeds from `tests/fuzz_smoke.rs`).
-5. **Property-test expansion.** Structured generation of full message corpora
-   (arbitrary valid/invalid handshakes) as proptest strategies.
+1. **Durable replay protection. ✅** Process-local nonce set replaced by a
+   pluggable `ReplayStore` trait; atomic, durable SQLite backend with expiry
+   (`feature = "sqlite"`), concurrency, restart, and multi-instance tests.
+   The in-memory backend remains the wire-compatible default.
+2. **Key lifecycle. ✅** `KeyRing` with validity windows, revocation, and
+   rotation; signed `KeyTransition` records under
+   `DRA/v3/key-transition`; old-key/invalid-key/revoked-key tests. PKI and
+   transition-distribution channels remain out of scope (documented).
+3. **Rate limiting and DoS budgets. ✅** Protocol-level per-peer
+   fixed-window handshake/challenge budgets with a tracked-peer memory cap;
+   budget checks precede negotiation and challenge construction.
+   Proof-of-work-free; transport-level per-IP admission stays with the
+   adapter.
+4. **Continuous fuzzing. ✅** `libfuzzer` CI job running all four targets
+   (including the new `state_machine` target) with bounded time per target;
+   structured mutation sweeps in `tests/fuzz_smoke.rs` on every commit.
+5. **Property-test expansion. ✅** State-machine invariant proptest (terminal
+   states irrevocable, typed errors only) alongside the existing numeric
+   properties.
+
+## Stage 1.5 — zero-knowledge preparation — DESIGN DELIVERED in v3.1
+
+- **ZK rule family design document. ✅** `ZERO_KNOWLEDGE.md` specifies a
+  Schnorr-over-ristretto255 family (completeness, special soundness, HVZK,
+  Fiat–Shamir transcript binding, registry interaction, malleability tests,
+  classical-vs-PQ distinction). **Not implemented**; DRA provides no zero
+  knowledge today.
 
 ## Stage 2 — cryptographic upgrades
 
@@ -27,11 +43,12 @@ suite green.
 2. **Session keys.** HKDF-SHA-256 over the final transcript to derive
    initiator/responder secrets, making DRA a full channel-establishment
    primitive. Requires a clear usage contract before release.
-3. **Zero-knowledge rule families.** Add a Schnorr-style family over a
-   standard curve (or ristretto255) proving knowledge of a discrete-log
-   witness; the DRA transcript structure already provides the required
-   challenge binding. This is the first family where "solving the rule"
-   actually authenticates.
+3. **Zero-knowledge rule families.** Implement the design in
+   ZERO_KNOWLEDGE.md: a Schnorr-style family over ristretto255 proving
+   knowledge of a discrete-log witness; the DRA transcript structure already
+   provides the required challenge binding. This is the first family where
+   "solving the rule" actually authenticates without revealing the witness.
+   Requires independent review before entering `permissive()` policy.
 4. **Constant-time review** of any family that ever handles secrets.
 
 ## Stage 3 — protocol evolution

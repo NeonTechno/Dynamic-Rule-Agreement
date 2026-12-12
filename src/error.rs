@@ -45,4 +45,12 @@ pub enum DraError {
     DuplicateRule,
     #[error("system clock is not available")]
     ClockUnavailable,
+    #[error("replay store backend failed; failing closed")]
+    ReplayStoreUnavailable,
+    #[error("peer key is outside its validity window")]
+    KeyNotValid,
+    #[error("peer key has been revoked")]
+    KeyRevoked,
+    #[error("peer exceeded a configured rate or resource limit")]
+    RateLimited,
 }

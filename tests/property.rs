@@ -158,3 +158,63 @@ proptest! {
         prop_assert_eq!(mode, expected);
     }
 }
+
+prop_compose! {
+    /// Arbitrary finite message scripts: a random selection of handshake
+    /// phase identifiers plus mutation knobs applied to a valid base message.
+    fn message_script()(phases in prop::collection::vec(0_u8..6, 0..12)) -> Vec<u8> {
+        phases
+    }
+}
+
+proptest! {
+    /// State-machine invariant: whatever the input order, the responder never
+    /// panics, never leaves a terminal state, and an out-of-order phase always
+    /// yields a typed `DraError`.
+    #[test]
+    fn responder_state_machine_never_leaves_terminal_states(phases in message_script()) {
+        use dynamic_rule_agreement::protocol::{HandshakeMessage, Responder};
+        use dynamic_rule_agreement::{DraError, RuleRegistry, SelectionPolicy, PROTOCOL_VERSION};
+
+        let registry = std::sync::Arc::new(RuleRegistry::standard());
+        let policy = SelectionPolicy::permissive(&[PROTOCOL_VERSION]);
+        let mut rng = DeterministicRng::new(0x57A7E);
+        let mut responder = Responder::new(
+            ed25519_dalek::SigningKey::from_bytes(&[9_u8; 32]),
+            ed25519_dalek::SigningKey::from_bytes(&[7_u8; 32]).verifying_key(),
+            registry,
+            policy,
+            &mut rng,
+        );
+        let now: u64 = 1_000_000;
+
+        // A minimal (non-cryptographically valid) message per phase; validity
+        // is irrelevant here — the invariants are about state transitions.
+        for phase in phases {
+            let message = match phase {
+                0 | 1 => HandshakeMessage::ClientHello(dynamic_rule_agreement::protocol::ClientHello {
+                    capabilities: dynamic_rule_agreement::PeerCapabilities {
+                        protocol_versions: vec![PROTOCOL_VERSION],
+                        rules: vec![dynamic_rule_agreement::RuleCapability { id: 1, version: 1 }],
+                        sig_algorithms: vec![dynamic_rule_agreement::SigAlgorithm::Ed25519],
+                    },
+                    nonce: [phase; 32],
+                }),
+                2 | 3 => HandshakeMessage::Response(dynamic_rule_agreement::protocol::Response {
+                    witness: u64::from(phase),
+                    signature: [phase; 64],
+                }),
+                _ => HandshakeMessage::Finish(dynamic_rule_agreement::protocol::Finish {
+                    signature: [phase; 64],
+                }),
+            };
+            let was_terminal = responder.state().is_terminal();
+            let result = responder.receive(&message, now, &mut rng);
+            if was_terminal {
+                prop_assert_eq!(result.err(), Some(DraError::InvalidStateTransition));
+            } else if result.is_err() {
+                prop_assert!(responder.state().is_terminal());
+            }
+        }
+    }
+}

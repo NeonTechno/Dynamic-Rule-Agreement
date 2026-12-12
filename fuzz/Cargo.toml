@@ -9,6 +9,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+ed25519-dalek = { version = "3", default-features = false }
+rand_core = "0.10"
 
 [dependencies.dynamic-rule-agreement]
 path = ".."
@@ -30,6 +32,13 @@ bench = false
 [[bin]]
 name = "roundtrip_messages"
 path = "fuzz_targets/roundtrip_messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "state_machine"
+path = "fuzz_targets/state_machine.rs"
 test = false
 doc = false
 bench = false
